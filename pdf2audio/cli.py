@@ -8,7 +8,7 @@ from pathlib import Path
 from rich.console import Console
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 
-from pdf2audio.extractor import extract_and_clean
+from pdf2audio.extractor import extract_and_clean, narration_counts
 from pdf2audio.equations import DEFAULT_MODEL
 from pdf2audio.synthesiser import Synthesiser, VOICES
 from pdf2audio.audio import numpy_to_segment, concatenate_segments, export_audio
@@ -125,6 +125,10 @@ def main():
         sys.exit(1)
 
     console.print(f"  {len(segments)} text segments extracted")
+    # Counts from the narrated text, for a wrapper script's checks.
+    counts = narration_counts(cleaned_text)
+    console.print(f"  Split sentences: {counts['split_sentences']}")
+    console.print(f"  Reference signs: {counts['reference_signs']}")
 
     if args.output_text:
         txt_path = output_path.with_suffix(".txt")
