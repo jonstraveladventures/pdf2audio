@@ -192,6 +192,23 @@ def compress(x, sr, threshold_db=-28.0, ratio=2.0, attack_s=0.01, release_s=0.12
 def norm_words(text):
     text = text.replace("[laugh]", " ").lower().replace("-", " ").replace("programme", "program")
     text = re.sub(r"\bokay\b", "ok", text)
+    # Whisper writes symbols, units and digits where a script spells them out.
+    text = text.replace("%", " percent ")
+    text = re.sub(r"(\d)\s*(mm|cm|km)\b", lambda m: m.group(1) + {"mm": " millimetre", "cm": " centimetre",
+                                                                  "km": " kilometre"}[m.group(2)], text)
+    text = re.sub(r"\b(\d+)x(\d+)\b", r"\1 by \2", text)  # "8x8" for "eight by eight"
+    text = re.sub(r"\b(\d+)([a-rt-z])\b", r"\1 \2", text)  # "3d" for "three D"
+    text = re.sub(r"\b([a-z]+)(\d)", r"\1 \2", text)  # "item01" for "item zero one"
+    text = re.sub(r"\ba (?=(hundred|thousand|million|billion)\b)", " ", text)  # "a hundred and five" for "105"
+    text = re.sub(r"\b(hundred|thousand|million|billion) and\b", r"\1", text)
+    # British and American spellings count as the same word; whisper writes American.
+    text = re.sub(r"(?<=[a-z]{2})our(?=(s|ed|ing|ite|ites|able|ably|ful)?\b)", "or", text)  # neighbour, favourite
+    text = re.sub(r"tre(s?)\b", r"ter\1", text)  # centre, millimetres
+    text = re.sub(r"tred\b", "tered", text)  # centred
+    text = re.sub(r"\b((?:milli|centi|kilo)?meter)s\b", r"\1", text)  # "125mm" may be said in the plural
+    text = re.sub(r"isation(s?)\b", r"ization\1", text)
+    text = re.sub(r"ys(e|es|ed|ing)\b", r"yz\1", text)  # analyse
+    text = re.sub(r"\bzeroes\b", "zeros", text)
     text = re.sub(r"\b([a-z]) (?=[a-z]\b)", r"\1", text)  # spelled-out letters: "u s a" -> "usa"
     text = re.sub(r"is(e|es|ed|ing)\b", r"iz\1", text)
     text = re.sub(r"\b[a-z]*\d[\d.,]*(st|nd|rd|th|s)?\b", " ", text)  # numbers: whisper writes digits
@@ -255,6 +272,16 @@ def diarise(x, sr):
     return [(s.start, s.end, spk) for s, _, spk in ann.itertracks(yield_label=True)]
 
 
+def ending_missing(ref, hyp, n=12):
+    """True when the transcript's last n words differ from the script's in more than half of them.
+
+    MOSS sometimes stops speaking early, dropping the last lines of a part; the word error over a
+    whole part can stay under its limit when that happens."""
+    if len(ref) < n:
+        return False
+    return word_errors(ref[-n:], hyp[-n:]) > n // 2
+
+
 def check(x, sr, wav, turns):
     words = sum(len(t.split()) for _, t in turns)
     ref = norm_words(" ".join(t for _, t in turns))
@@ -272,6 +299,8 @@ def check(x, sr, wav, turns):
         problems.append(f"word error {wer:.1%} over {MAX_WER:.0%}")
     if len(voices) != 2:
         problems.append(f"{len(voices)} voices, not 2")
+    if ending_missing(ref, hyp):
+        problems.append("the part's last words are missing or garbled")
     if not 1.8 <= rate <= 3.6:
         problems.append(f"{rate:.2f} words a second")
     return dict(seconds=round(secs, 1), wer=round(wer, 4), voices=len(voices), words_per_s=round(rate, 2),
